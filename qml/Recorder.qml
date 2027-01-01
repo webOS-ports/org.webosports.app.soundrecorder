@@ -43,8 +43,28 @@ Item {
     readonly property bool recording: !!mediaRecorder && mediaRecorder.recorderState === MediaRecorder.RecordingState
     readonly property bool paused: !!mediaRecorder && mediaRecorder.recorderState === MediaRecorder.PausedState
     readonly property bool active: recording || paused
+    // Whether the app is using the microphone.
+    readonly property bool microphoneOpen: !!session.item && session.item.audioInput !== null
     // How long the current recording has run, in ms.
     readonly property real duration: mediaRecorder ? mediaRecorder.duration : 0
+    // Recording, and sound is arriving: the recorder's own stream from the
+    // microphone is up. The level meter waits for this, see RecordingsPage.
+    readonly property bool capturing: recording && duration > 0
+
+    // The app is in front and may use the microphone (main.qml). The
+    // microphone is then opened ahead of a recording, for idleCloseDelay:
+    // it takes a few tenths of a second to start, which a recording begun
+    // with it closed loses from its beginning.
+    property bool inFront: false
+    // How long the microphone stays open with nothing recording, in ms.
+    property int idleCloseDelay: 10000
+
+    onInFrontChanged: {
+        if (inFront)
+            openMicrophone();
+        else
+            closeMicrophone();
+    }
 
     // The file being written, and the last error in words ("" for none).
     property string currentPath: ""
@@ -118,8 +138,7 @@ Item {
         mediaRecorder.mediaFormat = mf;
         mediaRecorder.quality = quality;
         mediaRecorder.audioChannelCount = channels;
-        session.item.audioInput.device = inputDevice();
-        session.item.audioInput.volume = inputVolume;
+        attachMicrophone();
 
         currentPath = path;
         mediaRecorder.outputLocation = "file://" + path;
@@ -149,6 +168,46 @@ Item {
     property real lastDuration: 0
     property bool stopping: false
 
+    function attachMicrophone() {
+        session.item.microphone.device = inputDevice();
+        session.item.microphone.volume = inputVolume;
+        session.item.audioInput = session.item.microphone;
+    }
+
+    // Opens the microphone ahead of a recording; it is closed again after
+    // idleCloseDelay unless one has started.
+    function openMicrophone() {
+        if (!session.item)
+            return;
+        if (!active)
+            attachMicrophone();
+        idleTimer.restart();
+    }
+
+    // A session with an audio input listens to it, recording or not: the
+    // microphone would be in use for as long as the app is open.
+    function closeMicrophone() {
+        idleTimer.stop();
+        if (!active && session.item)
+            session.item.audioInput = null;
+    }
+
+    // A recording has ended: another may follow while the app is in front.
+    function recordingEnded() {
+        if (active)
+            return;
+        if (inFront)
+            idleTimer.restart();
+        else
+            closeMicrophone();
+    }
+
+    Timer {
+        id: idleTimer
+        interval: engine.idleCloseDelay
+        onTriggered: engine.closeMicrophone()
+    }
+
     function reset() {
         session.active = false;
         session.active = true;
@@ -166,14 +225,25 @@ Item {
     Loader {
         id: session
 
+        // A new session (at start, after reset()) has no input yet.
+        onLoaded: {
+            if (engine.inFront)
+                engine.openMicrophone();
+        }
+
         sourceComponent: CaptureSession {
-            audioInput: AudioInput {}
+            // The session's audioInput only while recording and shortly
+            // before and after, see openMicrophone() and closeMicrophone().
+            readonly property AudioInput microphone: AudioInput {}
 
             recorder: MediaRecorder {
                 onDurationChanged: function(ms) { if (ms > 0) engine.lastDuration = ms; }
 
                 onRecorderStateChanged: {
-                    if (recorderState !== MediaRecorder.StoppedState || engine.currentPath === "")
+                    if (recorderState !== MediaRecorder.StoppedState)
+                        return;
+                    Qt.callLater(engine.recordingEnded);
+                    if (engine.currentPath === "")
                         return;
                     var path = engine.currentPath;
                     engine.currentPath = "";
