@@ -4,8 +4,9 @@
 # "record"}, stop it with {"action": "stop"} a few seconds later, pull the
 # file and check with ffprobe that it is that format, about that long and
 # not silence. Takes a screenshot of the screen while recording (the
-# dashboard included). The app's preferences are put back at the end and
-# the test recordings deleted.
+# dashboard included). Last, closes the app while it records: the recording
+# must be kept and the app must not crash. The app's preferences are put back
+# at the end and the test recordings deleted.
 #
 #   tools/test-device.sh <adb serial> <name> [seconds]
 #
@@ -110,6 +111,31 @@ if [ -n "$rate_mp3_low" ] && [ -n "$rate_mp3_best" ] && [ $((rate_mp3_best * 2))
 else
     echo "FAIL quality: MP3 at Low $((${rate_mp3_low:-0} / 1000)) kbit/s, at Very high $((${rate_mp3_best:-0} / 1000)) kbit/s"
     failures=$((failures + 1))
+fi
+
+# Closing the app while it records keeps the recording and does not crash
+# the app (it did: the session in a Loader was destroyed twice).
+cores() { $ADB shell "coredumpctl list --no-pager 2>/dev/null | grep -c qml-runner" | tr -d '\r'; }
+$ADB shell "luna-send -n 1 -w 3000 luna://com.webos.service.applicationmanager/closeByAppId '{\"id\":\"$ID\"}' >/dev/null 2>&1; sleep 1; \
+    mkdir -p \$(dirname $PREFS); printf '[recording]\nformat=mp3\nquality=2\nchannels=2\ninputId=\ninputVolume=1\n' > $PREFS"
+cores_before=$(cores)
+launch '{"action":"record"}'
+sleep "$SECONDS_REC"
+$ADB shell "luna-send -n 1 -w 3000 luna://com.webos.service.applicationmanager/closeByAppId '{\"id\":\"$ID\"}' >/dev/null 2>&1"
+sleep 6
+cores_after=$(cores)
+new=$($ADB shell "ls -t $DIR | head -n 1" | tr -d '\r')
+if echo "$before" | grep -qxF "$new" || [ -z "$new" ]; then
+    echo "FAIL closed while recording: no recording kept"; failures=$((failures + 1))
+else
+    $ADB pull "$DIR/$new" "$OUT/closed-$new" >/dev/null
+    secs=$(ffmpeg -nostats -i "$OUT/closed-$new" -f null - 2>&1 | grep -oE 'time=[0-9:.]+' | tail -n 1 | cut -d= -f2 | awk -F: '{ print $1 * 3600 + $2 * 60 + $3 }')
+    $ADB shell "rm -f '$DIR/$new'"
+    if [ "$cores_after" = "$cores_before" ] && awk -v s="${secs:-0}" 'BEGIN { exit !(s > 1) }'; then
+        echo "ok   closed while recording: $new kept (${secs}s), no crash"
+    else
+        echo "FAIL closed while recording: $new (${secs:-unreadable}s), $((cores_after - cores_before)) crash(es) of the app"; failures=$((failures + 1))
+    fi
 fi
 
 shot "after"

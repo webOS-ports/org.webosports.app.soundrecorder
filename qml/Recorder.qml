@@ -23,9 +23,16 @@ import "js/Recordings.js" as Recordings
  * Records the microphone to a file: Qt Multimedia's CaptureSession with an
  * AudioInput and a MediaRecorder, and nothing else.
  *
- * The session lives in a Loader so it can be thrown away and made again:
- * once Qt's GStreamer pipeline has failed (an encoder that will not start),
- * every later recording in the same session fails too.
+ * The session is made from a Component so it can be thrown away and made
+ * again: once Qt's GStreamer pipeline has failed (an encoder that will not
+ * start), every later recording in the same session fails too.
+ *
+ * Not in a Loader: a Loader being destroyed asks for its object to be
+ * deleted later and then deletes it as its child. Qt Multimedia's session,
+ * destroyed while recording, waits for the recording to end in an event loop
+ * of its own; when the app is closing that loop runs the deferred delete,
+ * the session is destroyed a second time inside its own destructor, and the
+ * app crashes.
  */
 Item {
     id: engine
@@ -39,7 +46,9 @@ Item {
     property string inputId: ""
     property real inputVolume: 1.0
 
-    readonly property MediaRecorder mediaRecorder: session.item ? session.item.recorder : null
+    // The session in use, made by reset().
+    property CaptureSession session: null
+    readonly property MediaRecorder mediaRecorder: session ? session.recorder : null
     readonly property bool recording: !!mediaRecorder && mediaRecorder.recorderState === MediaRecorder.RecordingState
     readonly property bool paused: !!mediaRecorder && mediaRecorder.recorderState === MediaRecorder.PausedState
     readonly property bool active: recording || paused
@@ -63,6 +72,7 @@ Item {
     property var formats: [Recordings.formats[0]]
 
     Component.onCompleted: {
+        reset();
         formats = Recordings.offered(function(container, codec) {
             var f = probeRecorder.mediaFormat;
             f.fileFormat = MediaFormat.FileFormat[container];
@@ -118,8 +128,8 @@ Item {
         mediaRecorder.mediaFormat = mf;
         mediaRecorder.quality = quality;
         mediaRecorder.audioChannelCount = channels;
-        session.item.audioInput.device = inputDevice();
-        session.item.audioInput.volume = inputVolume;
+        session.audioInput.device = inputDevice();
+        session.audioInput.volume = inputVolume;
 
         currentPath = path;
         mediaRecorder.outputLocation = "file://" + path;
@@ -149,9 +159,12 @@ Item {
     property real lastDuration: 0
     property bool stopping: false
 
+    // A new session in place of the one in use, if any.
     function reset() {
-        session.active = false;
-        session.active = true;
+        var old = session;
+        session = sessionComponent.createObject(engine);
+        if (old)
+            old.destroy();
     }
 
     MediaDevices {
@@ -163,10 +176,10 @@ Item {
         id: probeRecorder
     }
 
-    Loader {
-        id: session
+    Component {
+        id: sessionComponent
 
-        sourceComponent: CaptureSession {
+        CaptureSession {
             audioInput: AudioInput {}
 
             recorder: MediaRecorder {
