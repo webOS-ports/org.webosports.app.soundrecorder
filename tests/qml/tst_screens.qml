@@ -454,10 +454,24 @@ TestCase {
             skip("no microphone on this host");
         app.recordingsPath = dir;
         app.fileOps.rootPath = dir;
+        // Behind another app the microphone is closed; in front it is open
+        // for a while, ahead of a recording.
+        var meter = page().levelMeter;
+        verify(meter, "no level meter");
+        app.recorder.idleCloseDelay = 500;
+        app.recorder.inFront = false;
+        verify(!app.recorder.microphoneOpen, "the microphone is open behind another app");
+        app.recorder.inFront = true;
+        verify(app.recorder.microphoneOpen, "the microphone is not opened ahead of a recording");
+        tryVerify(function() { return !app.recorder.microphoneOpen; }, 2000, "the microphone stays open with nothing recording");
         verify(app.startRecording(), app.notice);
+        verify(!meter.active, "the level meter listens before the recorder has sound");
         tryVerify(function() { return app.recorder.active || app.recorder.error !== ""; }, 5000, "recording");
         if (!app.recorder.active)
             skip("the host's recorder did not start: " + app.recorder.error);
+        verify(app.recorder.microphoneOpen, "the microphone is closed while recording");
+        tryVerify(function() { return app.recorder.duration > 0; }, 5000, "no sound recorded");
+        verify(meter.active, "the level meter does not listen while recording");
         wait(1200);
         var button = findChild(page(), "recordButton");
         onScreen(button, "the stop button");
@@ -472,9 +486,15 @@ TestCase {
         shotOf(dash, "dashboard");
         app.recorder.pause();
         tryVerify(function() { return app.recorder.paused; }, 3000, "paused");
+        verify(app.recorder.microphoneOpen, "the microphone is closed while paused");
         shot("recording-paused");
         app.recorder.stop();
         tryVerify(function() { return !app.recorder.active; }, 5000, "stopped");
+        verify(!meter.active, "the level meter listens after recording");
+        // Another recording may follow: open for a while yet, then closed.
+        wait(100);
+        verify(app.recorder.microphoneOpen, "the microphone is closed at once after recording");
+        tryVerify(function() { return !app.recorder.microphoneOpen; }, 2000, "the microphone stays open after recording");
         wait(300);
     }
 

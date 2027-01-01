@@ -59,6 +59,8 @@ AppPage {
     readonly property bool listFitsWhileRecording: height - Units.gu(16) - Units.gu(12) >= Units.gu(18)
     readonly property var prefs: appWindow.prefs
     readonly property var fileOps: appWindow.fileOps
+    // For the tests: the level meter is no Item, findChild() does not see it.
+    readonly property alias levelMeter: meter
 
     // { path, name, size, modified } from FileOperations.list(), newest first.
     property var files: []
@@ -197,7 +199,11 @@ AppPage {
 
             LevelMeter {
                 id: meter
-                active: page.recorder.recording
+                // Only once the recorder has its stream: the microphone may
+                // still be starting, and an input that serves one stream
+                // properly (the TouchPad's) serves the first, which the
+                // meter's would be - the recording would come out empty.
+                active: page.recorder.capturing
                 deviceId: page.prefs.inputId
             }
 

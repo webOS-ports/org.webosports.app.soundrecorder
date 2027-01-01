@@ -94,6 +94,8 @@ AppWindow {
         channels: preferences.channels
         inputId: preferences.inputId
         inputVolume: preferences.inputVolume
+        // Not behind another app, and not with the privacy switch on.
+        inFront: Qt.application.state === Qt.ApplicationActive && !appWindow.micBlocked
 
         onSaved: function(path, durationMs) {
             durationStore.setDuration(LC.FileLists.fileName(path), durationMs);
