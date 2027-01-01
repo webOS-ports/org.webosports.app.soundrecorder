@@ -127,7 +127,9 @@ must come out at least half again Low's bit rate), through the
 pulls each file and checks with ffprobe/ffmpeg that it is that format, has
 sound in it, and is as long as the app says. Screenshots and files go to
 `build/test-output/device/<name>/`; the app's preferences are put back and
-the test recordings deleted.
+the test recordings deleted. Last it closes the app while it records: the
+recording must be kept and the app must not crash (`coredumpctl` lists no
+new `qml-runner`).
 
 Passed on the mindphone (armv7, 480x800) with every case, with LuneOS's
 Qt Multimedia patch 0006 and gst-plugins-base's Opus, and on the TouchPad

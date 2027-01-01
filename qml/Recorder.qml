@@ -23,9 +23,16 @@ import "js/Recordings.js" as Recordings
  * Records the microphone to a file: Qt Multimedia's CaptureSession with an
  * AudioInput and a MediaRecorder, and nothing else.
  *
- * The session lives in a Loader so it can be thrown away and made again:
- * once Qt's GStreamer pipeline has failed (an encoder that will not start),
- * every later recording in the same session fails too.
+ * The session is made from a Component so it can be thrown away and made
+ * again: once Qt's GStreamer pipeline has failed (an encoder that will not
+ * start), every later recording in the same session fails too.
+ *
+ * Not in a Loader: a Loader being destroyed asks for its object to be
+ * deleted later and then deletes it as its child. Qt Multimedia's session,
+ * destroyed while recording, waits for the recording to end in an event loop
+ * of its own; when the app is closing that loop runs the deferred delete,
+ * the session is destroyed a second time inside its own destructor, and the
+ * app crashes.
  */
 Item {
     id: engine
@@ -39,12 +46,14 @@ Item {
     property string inputId: ""
     property real inputVolume: 1.0
 
-    readonly property MediaRecorder mediaRecorder: session.item ? session.item.recorder : null
+    // The session in use, made by reset().
+    property CaptureSession session: null
+    readonly property MediaRecorder mediaRecorder: session ? session.recorder : null
     readonly property bool recording: !!mediaRecorder && mediaRecorder.recorderState === MediaRecorder.RecordingState
     readonly property bool paused: !!mediaRecorder && mediaRecorder.recorderState === MediaRecorder.PausedState
     readonly property bool active: recording || paused
     // Whether the app is using the microphone.
-    readonly property bool microphoneOpen: !!session.item && session.item.audioInput !== null
+    readonly property bool microphoneOpen: !!session && session.audioInput !== null
     // How long the current recording has run, in ms.
     readonly property real duration: mediaRecorder ? mediaRecorder.duration : 0
     // Recording, and sound is arriving: the recorder's own stream from the
@@ -83,6 +92,7 @@ Item {
     property var formats: [Recordings.formats[0]]
 
     Component.onCompleted: {
+        reset();
         formats = Recordings.offered(function(container, codec) {
             var f = probeRecorder.mediaFormat;
             f.fileFormat = MediaFormat.FileFormat[container];
@@ -169,15 +179,15 @@ Item {
     property bool stopping: false
 
     function attachMicrophone() {
-        session.item.microphone.device = inputDevice();
-        session.item.microphone.volume = inputVolume;
-        session.item.audioInput = session.item.microphone;
+        session.microphone.device = inputDevice();
+        session.microphone.volume = inputVolume;
+        session.audioInput = session.microphone;
     }
 
     // Opens the microphone ahead of a recording; it is closed again after
     // idleCloseDelay unless one has started.
     function openMicrophone() {
-        if (!session.item)
+        if (!session)
             return;
         if (!active)
             attachMicrophone();
@@ -188,8 +198,8 @@ Item {
     // microphone would be in use for as long as the app is open.
     function closeMicrophone() {
         idleTimer.stop();
-        if (!active && session.item)
-            session.item.audioInput = null;
+        if (!active && session)
+            session.audioInput = null;
     }
 
     // A recording has ended: another may follow while the app is in front.
@@ -208,9 +218,15 @@ Item {
         onTriggered: engine.closeMicrophone()
     }
 
+    // A new session in place of the one in use, if any; it has no input
+    // yet.
     function reset() {
-        session.active = false;
-        session.active = true;
+        var old = session;
+        session = sessionComponent.createObject(engine);
+        if (old)
+            old.destroy();
+        if (inFront)
+            openMicrophone();
     }
 
     MediaDevices {
@@ -222,16 +238,10 @@ Item {
         id: probeRecorder
     }
 
-    Loader {
-        id: session
+    Component {
+        id: sessionComponent
 
-        // A new session (at start, after reset()) has no input yet.
-        onLoaded: {
-            if (engine.inFront)
-                engine.openMicrophone();
-        }
-
-        sourceComponent: CaptureSession {
+        CaptureSession {
             // The session's audioInput only while recording and shortly
             // before and after, see openMicrophone() and closeMicrophone().
             readonly property AudioInput microphone: AudioInput {}
